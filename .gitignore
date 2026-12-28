@@ -1,18 +1,12 @@
-# Python
 .venv/
 __pycache__/
-*.py[cod]
-*.egg-info/
-
-# Node
-node_modules/
-dist/
-
-# Sensitive / raw creator data (Problem Statement: hide creator names in submissions)
+*.pyc
+.pytest_cache/
+*.log
 data/raw/
-data/processed/creator_id_map.json
-*.local
-
-# OS / Editor
+data/processed/*.parquet
+.env
 .DS_Store
 Thumbs.db
+posts.csv
+data/raw/

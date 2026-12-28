@@ -1,70 +1,84 @@
-# Trend Scout
+# Campaign Auditor (Agent 3) — Spend It Right
 
-An AI agent that takes a campaign goal in plain words, picks matching topics, forecasts
-how many creators will post on them, and lists creators active on those topics.
+Machine learning system that scores a creator on two independent dimensions:
+- Trust Score: reliability of observable historical engagement/posting patterns.
+- Campaign Fit Score: semantic relevance of recent content to a campaign brief.
 
-Built for the "Spend It Right" problem statement (EnCode, Live2.ai).
+## Dataset
 
-## How it works
+Source: `posts.csv` (YouNiverse-style YouTube metadata).
 
-    Manager's goal -> Gemini picks topics -> forecasts and creator activity -> answer
+Schema (actual): `creator_name, creator_id, followers, video_id, title, date, views,
+description, comments, tags, category_id, default_audio_language, likes, duration,
+collected_at, seconds, is_short`.
 
-| File | Purpose |
-|---|---|
-| `tag_data.py` | Tags videos with 18 topics using English and Hindi keywords |
-| `forecast.py` | Forecasts each topic for the next 4 weeks and backtests |
-| `agent.py` | `trend_scout(topics)`: topic trends and active creators |
-| `country.py` | Fetches the country each channel has set |
-| `llm_agent.py` | Conversational agent |
+Notes:
+- `tags` are pipe-separated strings, converted to lists.
+- `description` and `default_audio_language` can be missing.
+- `likes`/`comments` may be missing.
+- No negative engagement found; invalid/negative values are rejected.
+- 54,708 posts, 299 creators, date range 2012-2026.
+
+Limitations:
+- Historical data only; views collected at crawl time.
+- Engagement anomalies may be normal viral behaviour.
+- Cannot establish fake followers or actual fraud.
+- Labels generated heuristically are candidate labels, not verified ground truth.
 
 ## Setup
 
-    pip install -r requirements.txt
+```bash
+uv venv --python 3.11 .venv
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt
+```
 
-Put the dataset in this folder as `posts_1.csv`. It is not included in the repository.
-It needs these columns: `video_id`, `creator_id`, `creator_name`, `date`, `title`, `tags`.
+## Build processed data
 
-Set your keys (Windows PowerShell):
+```bash
+.venv/Scripts/python.exe scripts/build_processed_dataset.py
+.venv/Scripts/python.exe scripts/build_labeled_dataset.py
+```
 
-    $env:YOUTUBE_API_KEY="your-key"
-    $env:GEMINI_API_KEY="your-key"
+## Train classifier
 
-## Run
+```bash
+.venv/Scripts/python.exe training/train_classifier.py
+```
 
-    python tag_data.py posts_1.csv
-    python forecast.py weekly_topics.csv
-    python country.py
-    python llm_agent.py
+## Run API
 
-Example: `We are launching a sunscreen for college students`
+```bash
+.venv/Scripts/python.exe -m uvicorn api.main:app --host 0.0.0.0 --port 8000
+```
 
-## Data
+Health: `GET /health`
+Audit: `POST /campaign-auditor/audit`
 
-Public channel and video data from the YouTube Data API v3.
-The analysis window is 1 December 2025 to 22 November 2026 (51 full weeks).
+## Tests
 
-## Backtest
+```bash
+.venv/Scripts/python.exe -m pytest -q
+```
 
-Average error in creators per week, on later test weeks (lower is better).
-These results are for the unfiltered dataset of 299 creators.
+## Evaluation
 
-| Method | Error |
-|---|---|
-| Average of last 8 weeks (chosen) | 1.13 |
-| Exponential smoothing | 1.15 |
-| Average of last 4 weeks | 1.25 |
-| Damped trend | 1.65 |
-| Same as last week | 1.72 |
+```bash
+.venv/Scripts/python.exe training/evaluate.py
+.venv/Scripts/python.exe training/calibrate_scores.py
+```
 
-The 80% range contained 85% of real test values.
+## Input/Output
 
-## Limits
+See `samples/audit_request.json` and `samples/audit_response.json`.
 
-- Following recent momentum did worse than a plain average, so the agent does not claim
-  to predict which topics will take off. `recent_direction` describes the past.
-- Test windows overlap and are few, so the range check is approximate.
-- Less than a year of consistent data: yearly seasonality cannot be measured.
-- Keyword tagging makes mistakes and misses some videos.
-- The data includes creators from several countries and languages.
-- Sunscreen has very few videos, so its forecast has low confidence.
-- Creator activity is not a measure of quality or audience fit.
+## Algorithms
+
+- View/like anomalies: log1p views, past-only rolling median and MAD, robust Z = 0.6745*(x-median)/MAD (MAD=0 handled), like-to-view ratio Z, Isolation Forest.
+- Posting gaps: median interval, max gap, gap score = max gap / median interval, recent gap.
+- Topic switch: SentenceTransformer all-MiniLM-L6-v2 embeddings, cosine similarity between recent (last 5) and earlier posts.
+- Classifier: SentenceTransformer embeddings + OneVsRest Logistic Regression, multi-label.
+- Fit score: recency-weighted mean max topic similarity minus excluded-content penalty, clipped to [0,1].
+- Trust score: starts at 1.0, subtracts calibrated penalties, avoids double-counting by evidence overlap, clipped to [0,1].
+
+A trust score reflects reliability of observable patterns, not proof of fraud.
+PY
